@@ -80,7 +80,7 @@ public class WalletService {
     @Transactional
     public WalletResponse withdraw(UUID userId, WithdrawRequest withdrawRequest) {
         if (withdrawRequest.dealId() != null &&
-                transactionRepository.existsByDealIdAndType(withdrawRequest.dealId(), TransactionType.DEPOSIT)) {
+                transactionRepository.existsByDealIdAndType(withdrawRequest.dealId(), TransactionType.WITHDRAW)) {
             throw new IllegalStateException("Withdraw already processed for this deal");
         }
         Wallet wallet = walletRepository.findByUserId(userId)

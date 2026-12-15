@@ -27,7 +27,7 @@ public class OpenApiConfig {
                 .bearerFormat("JWT");
 
         return new OpenAPI()
-                .servers(List.of(gatewayServer)) // <--- ДОБАВИЛИ ЭТО
+                .servers(List.of(gatewayServer))
                 .addSecurityItem(new SecurityRequirement().addList("Bearer Authentication"))
                 .components(new Components().addSecuritySchemes("Bearer Authentication", securityScheme));
     }

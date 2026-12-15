@@ -58,8 +58,7 @@ public class WalletController {
     @PostMapping("/complete/{sellerId}")
     public ResponseEntity<WalletResponse> complete(
             @Valid @RequestBody CompleteRequest request,
-            @PathVariable UUID sellerId,
-            @AuthenticationPrincipal String tokenUserId) {
+            @PathVariable UUID sellerId) {
         return ResponseEntity.ok(walletService.completeToSeller(sellerId, request));
     }
 }
