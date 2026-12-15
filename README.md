@@ -1,100 +1,116 @@
 # marketplace-wallet
 
-Сервис кошелька для маркетплейса скинов CS. Реализует escrow-модель с разделением баланса на available и held. Деньги покупателя замораживаются при создании сделки и переходят продавцу только после подтверждения трейда и истечения защиты.
+Сервис кошелька для маркетплейса скинов CS. Реализует escrow-модель с разделением баланса на доступный (`available`) и замороженный (`held`).
+
+## Назначение
+
+- Создание кошелька пользователя.
+- Пополнение (`deposit`) и вывод (`withdraw`).
+- Заморозка средств под сделку (`hold`) и зачисление продавцу (`complete`).
+- Регистрация в Eureka, проверка JWT на всех эндпоинтах.
 
 ## Стек
 
-- Java 21, Spring Boot 4.1
-- Spring Data JPA, Hibernate
-- MySQL 8.4
-- Spring Cloud Netflix Eureka Client
-- Spring Kafka (заложен под событийную шину)
-- Docker, Docker Compose
+- Java 21, Spring Boot 4.1.1, Spring Cloud 2025.1.3
+- Spring Data JPA / Hibernate, MySQL 8.4
+- Spring Security + JJWT 0.12.5
+- Eureka Client, OpenFeign, Resilience4j (подключены, но не используются)
+- Spring Kafka (конфигурация есть, продюсеров/консьюмеров нет)
+- `com.adelok:marketplace-common:1.0.1` (общий обработчик ошибок)
 
 ## Модель кошелька
 
-Кошелёк хранит два независимых баланса:
+Кошелёк (`Wallet`, таблица `wallets`) хранит два баланса:
 
-- availableBalance — доступно пользователю для вывода или новых сделок
-- heldBalance — заморожено под активные сделки
+- `availableBalance` — доступно для вывода и новых сделок.
+- `heldBalance` — заморожено под активные сделки.
 
-totalBalance = available + held (вычисляется, не хранится).
+`totalBalance = available + held` (вычисляется, не хранится).
 
-## Жизненный цикл escrow
+Поля `Wallet`: `id`, `userId` (unique), `availableBalance`, `heldBalance`, `status` (`ACTIVE`/`BLOCKED`/`CLOSED`), `createdAt`, `updatedAt`.
 
-    Создание сделки      buyer.available -> buyer.held
-    Подтверждение трейда buyer.held      -> seller.held
-    Защита истекла       seller.held      -> seller.available
-    Отмена до трейда     buyer.held       -> buyer.available
+> В README ранее упоминалось поле `currency` — в сущности его нет.
 
-Все переходы — отдельные эндпоинты. Статусом сделки управляет order-service, wallet выполняет операции по запросу.
+## Жизненный цикл escrow (реализованная часть)
+
+```
+deposit   → available ↑
+withdraw  → available ↓
+hold      → buyer: available ↓, held ↑
+complete  → seller: held ↓, available ↑
+```
+
+> Операции `release` и `refund` **не реализованы** (enum `TransactionType.RELEASE/REFUND` и DTO `ReleaseRequest`/`RefundRequest` существуют, но не используются).
 
 ## Эндпоинты
 
-| Метод | Путь | Описание |
-|---|---|---|
-| POST | /api/v1/wallets | Создать кошелёк |
-| GET | /api/v1/wallets/user/{userId} | Получить кошелёк |
-| POST | /api/v1/wallets/user/{userId}/deposit | Пополнение |
-| POST | /api/v1/wallets/user/{userId}/withdraw | Вывод |
-| POST | /api/v1/wallets/user/{userId}/hold | Заморозка под сделку |
-| POST | /api/v1/wallets/user/{buyerId}/release | Перевод продавцу при подтверждении |
-| POST | /api/v1/wallets/user/{buyerId}/refund | Возврат при отмене до подтверждения |
-| POST | /api/v1/wallets/user/{sellerId}/complete | Финал после истечения защиты |
+Базовый путь контроллера — `/user` (userId берётся из JWT-токена, а не из пути).
 
-## Защита от ошибок
+| Метод | Путь (внутренний) | Путь через Gateway | Описание |
+|---|---|---|---|
+| POST | `/user` | `/api/v1/wallets/user` | Создать кошелёк (идемпотентно) |
+| GET | `/user` | `/api/v1/wallets/user` | Получить свой кошелёк |
+| POST | `/user/deposit` | `/api/v1/wallets/user/deposit` | Пополнение |
+| POST | `/user/withdraw` | `/api/v1/wallets/user/withdraw` | Вывод |
+| POST | `/user/hold` | `/api/v1/wallets/user/hold` | Заморозка под сделку |
+| POST | `/user/complete/{sellerId}` | `/api/v1/wallets/user/complete/{sellerId}` | Зачисление продавцу |
 
-Race conditions. Все мутирующие операции используют pessimistic lock (@Lock(PESSIMISTIC_WRITE) + @Query в findByUserIdForUpdate). Два параллельных запроса не смогут прочитать один баланс.
-
-Идемпотентность. Unique index (deal_id, type) в transactions + проверка existsByDealIdAndType до операции. Ретрай от order-service не заморозит дважды.
-
-Pessimistic lock порядок. В операциях с двумя кошельками фиксированный порядок lock'ов — защита от deadlock.
-
-## Переменные окружения
-
-| Переменная | Назначение | Дефолт |
-|---|---|---|
-| DB_HOST | Хост MySQL | localhost |
-| DB_PORT | Порт MySQL | 3306 |
-| DB_NAME | Имя базы | wallet_db |
-| DB_USER | Пользователь БД | market_user |
-| DB_PASSWORD | Пароль БД | market_pass |
-| EUREKA_HOST | Хост Eureka | localhost |
-| EUREKA_PORT | Порт Eureka | 8761 |
-| KAFKA_HOST | Хост Kafka | localhost |
-| KAFKA_PORT | Порт Kafka | 9092 |
-| DDL_AUTO | Hibernate ddl-auto | update |
-
-## Запуск
-
-Локально из IDE. Требуется MySQL с базой wallet_db на localhost:3306.
-
-    mvn spring-boot:run
-
-В Docker. Из корня marketplace-infra:
-
-    docker compose up --build wallet
-
-Wallet стартует после mysql (healthcheck) и eureka, регистрируется в реестре как MARKETPLACE-WALLET на порту 6767.
+Все эндпоинты требуют `Authorization: Bearer <JWT>`.
 
 ## Модель данных
 
-wallets
-- id (UUID), user_id (UUID, unique)
-- available_balance, held_balance (BigDecimal)
-- currency (USD/EUR/RUB/BYN), status (ACTIVE/BLOCKED/CLOSED)
-- created_at, updated_at
+### wallets
+- `id` (UUID, PK), `user_id` (UUID, unique, not null)
+- `available_balance`, `held_balance` (BigDecimal, default 0)
+- `status` (enum STRING, default ACTIVE)
+- `created_at`, `updated_at`
 
-transactions
-- id (UUID), wallet_id (FK)
-- type (DEPOSIT/WITHDRAW/HOLD/RELEASE/REFUND/FEE/COMPLETE)
-- amount (BigDecimal), status (PENDING/COMPLETED/FAILED/CANCELLED/TIMEOUT)
-- deal_id (UUID, nullable), description
-- created_at, updated_at
-- unique index: (deal_id, type) — защита от двойных операций по одной сделке
+### transactions
+- `id` (UUID, PK), `wallet_id` (UUID)
+- `type` (`DEPOSIT`/`WITHDRAW`/`HOLD`/`RELEASE`/`REFUND`/`COMPLETE`/`FEE`)
+- `amount` (BigDecimal), `status` (`PENDING`/`FAILED`/`COMPLETED`/`CANCELLED`/`TIMEOUT`)
+- `deal_id` (UUID, nullable), `operation_id` (UUID, nullable), `description`
+- unique index `(deal_id, type)` — защита от двойных операций по сделке
 
-## Статус
+## Защита от ошибок
 
-Основные escrow-операции реализованы: hold, release, refund, complete. Идемпотентность и защита от гонок на балансе — на месте.
+- **Race conditions**: `findByUserIdForUpdate` с `@Lock(PESSIMISTIC_WRITE)` — пессимистичная блокировка при мутирующих операциях.
+- **Идемпотентность**: `existsByDealIdAndType(...)` и `existsByOperationIdAndType(...)` перед операцией; unique-индекс на `(deal_id, type)`.
 
-В планах: disputeRefund (реверс после подтверждения), интеграция с order-service через Feign, публикация событий в Kafka.
+## Безопасность
+
+`SecurityConfig`: stateless, CSRF/отключены, `/v3/api-docs/**` и `/swagger-ui/**` — открыты, всё остальное — `authenticated()`. `JwtAuthFilter` парсит JWT, principal = `userId` из токена.
+
+## Конфигурация (`application.yaml`)
+
+| Параметр | Значение |
+|---|---|
+| `server.port` | `6767` |
+| БД | `${DB_NAME:wallet_db}` на `${DB_HOST:localhost}:${DB_PORT:3306}` |
+| `jwt.secret` | `${JWT_SECRET}` |
+| Eureka | `${EUREKA_HOST:localhost}:${EUREKA_PORT:8761}` |
+| Kafka | `${KAFKA_HOST:localhost}:${KAFKA_PORT:9092}` (настроен, не используется) |
+
+## Запуск
+
+Локально:
+
+```bash
+mvn spring-boot:run
+```
+
+В Docker (из `marketplace-infra`):
+
+```bash
+docker compose up --build wallet
+```
+
+## Известные расхождения и TODO
+
+- **Нестыковка путей с order-service**: `WalletClient` из `marketplace-order` вызывает `/user/{userId}/deposit`, `/user/{userId}/withdraw` и т.д., но реальные пути контроллера — `/user/deposit`, `/user/withdraw` (без `{userId}`, userId из JWT). Feign-вызовы order→wallet в текущем виде не совпадут по пути.
+- `release`/`refund` заявлены, но не реализованы.
+- Баг в `withdraw`: идемпотентность проверяется по типу `DEPOSIT`, а не `WITHDRAW`.
+- `complete` принимает `tokenUserId`, но не использует его (нет проверки, что вызывающий — покупатель).
+- Поле `description` из DTO не записывается в транзакцию.
+- Kafka/Feign/Resilience4j подключены, но не используются.
+- `JwtAuthFilter` проглатывает исключения парсинга без логирования.

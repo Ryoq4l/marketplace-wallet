@@ -1,4 +1,4 @@
-package com.adelok.billing_service;
+package com.adelok.wallet_service;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

@@ -24,37 +24,31 @@ class WalletTest {
 
         BigDecimal total = wallet.getTotalBalance();
 
-        // then
         assertThat(total).isEqualByComparingTo("800.00");
     }
 
     @Test
     @DisplayName("getTotalBalance: возвращает 0 если оба баланса нулевые")
     void getTotalBalance_shouldReturnZero_whenBothBalancesAreZero() {
-        // given
         Wallet wallet = Wallet.builder()
                 .id(UUID.randomUUID())
                 .userId(UUID.randomUUID())
                 .status(WalletStatus.ACTIVE)
                 .build();
 
-        // when
         BigDecimal total = wallet.getTotalBalance();
 
-        // then
         assertThat(total).isEqualByComparingTo("0.00");
     }
 
     @Test
     @DisplayName("Wallet: имеет статус ACTIVE по умолчанию")
     void wallet_shouldHaveActiveStatusByDefault() {
-        // given & when
         Wallet wallet = Wallet.builder()
                 .id(UUID.randomUUID())
                 .userId(UUID.randomUUID())
                 .build();
 
-        // then
         assertThat(wallet.getStatus()).isEqualTo(WalletStatus.ACTIVE);
         assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("0.00");
         assertThat(wallet.getHeldBalance()).isEqualByComparingTo("0.00");
