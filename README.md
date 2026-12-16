@@ -1,25 +1,22 @@
 # marketplace-wallet
 
-Сервис кошелька маркетплейса скинов CS. Хранит доступный и замороженный баланс пользователя и историю транзакций.
+Сервис кошелька маркетплейса скинов CS. Отвечает за баланс пользователя, пополнение/списание средств и историю транзакций.
 
 ## Возможности
 
 - Создание кошелька (идемпотентно).
-- Пополнение (`deposit`) и вывод (`withdraw`).
-- Заморозка средств под сделку (`hold`) и зачисление продавцу (`complete`).
+- Пополнение (`deposit`) и списание (`withdraw`).
 - Проверка JWT на всех эндпоинтах.
 
 ## Модель кошелька
 
-`Wallet` (`wallets`): `id`, `userId` (unique), `availableBalance`, `heldBalance`, `status` (`ACTIVE`/`BLOCKED`/`CLOSED`), таймстемпы. `totalBalance = available + held` вычисляется в `WalletMapper`.
+`Wallet` (`wallets`): `id`, `userId` (unique), `availableBalance`, `status` (`ACTIVE`/`BLOCKED`/`CLOSED`), таймстемпы.
 
 Операции:
 
 ```
 deposit  → available ↑
 withdraw → available ↓
-hold     → buyer: available ↓, held ↑
-complete → seller: held ↓, available ↑
 ```
 
 ## Эндпоинты (`WalletController`, `/user`)
@@ -29,23 +26,19 @@ complete → seller: held ↓, available ↑
 | POST | `/api/v1/wallets/user` | Создать кошелёк (идемпотентно) |
 | GET | `/api/v1/wallets/user` | Получить свой кошелёк |
 | POST | `/api/v1/wallets/user/deposit` | Пополнение |
-| POST | `/api/v1/wallets/user/withdraw` | Вывод |
-| POST | `/api/v1/wallets/user/hold` | Заморозка под сделку |
-| POST | `/api/v1/wallets/user/complete/{sellerId}` | Зачисление продавцу |
+| POST | `/api/v1/wallets/user/withdraw` | Списание |
 
 `userId` берётся из JWT, а не из пути.
 
 ## Модель данных
 
-- `wallets`: `id`, `user_id`, `available_balance`, `held_balance`, `status`, `created_at`, `updated_at`.
+- `wallets`: `id`, `user_id`, `available_balance`, `status`, `created_at`, `updated_at`.
 - `transactions`: `id`, `wallet_id`, `type`, `amount`, `status`, `deal_id`, `operation_id`, `description`, `created_at`, `updated_at`; unique `(deal_id, type)`.
-
-Для исторических записей сохранены типы `REFUND`/`RELEASE`/`FEE`, но отдельные эндпоинты для них не реализованы.
 
 ## Защита операций
 
-- Пессимистичная блокировка `findByUserIdForUpdate` в `hold` и `complete`.
-- Идемпотентность deposit/withdraw/hold/complete через `existsByDealIdAndType` и unique-индекс; withdraw проверяет тип `WITHDRAW`.
+- Идемпотентность `deposit`/`withdraw` через `existsByDealIdAndType` / `existsByOperationIdAndType` и unique-индекс `(deal_id, type)`.
+- `withdraw` проверяет достаточность `availableBalance` и идемпотентность по типу `WITHDRAW`.
 
 ## Стек и конфигурация
 
